@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>軟體工程師的日常：多工生存模擬器 v4.0</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'PingFang TC', 'Microsoft JhengHei', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            ide: {
+              bg: '#0d1117',
+              panel: '#161b22',
+              border: '#30363d',
+              text: '#c9d1d9',
+              muted: '#8b949e',
+              accent: '#58a6ff',
+              green: '#3fb950',
+              red: '#f85149',
+              yellow: '#d29922',
+              purple: '#bc8cff',
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #0b0f14;
+      background-image:
+        radial-gradient(circle at 12% 18%, rgba(88, 166, 255, 0.09), transparent 35%),
+        radial-gradient(circle at 88% 82%, rgba(188, 140, 255, 0.08), transparent 35%);
+      color: #c9d1d9;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    .cursor-blink { animation: blink 1s step-end infinite; }
+    @keyframes screenShake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-6px, 3px); }
+      40% { transform: translate(6px, -3px); }
+      60% { transform: translate(-4px, -2px); }
+      80% { transform: translate(4px, 2px); }
+    }
+    .shake-screen { animation: screenShake 0.38s ease-in-out; }
+    @keyframes keycapFlashGreen {
+      0% { background-color: rgba(63, 185, 80, 0.45); border-color: #3fb950; transform: scale(0.95); }
+      100% { background-color: rgba(30, 58, 138, 0.35); border-color: #58a6ff; transform: scale(1); }
+    }
+    .key-ok { animation: keycapFlashGreen 0.22s ease-out; }
+    @keyframes keycapShakeRed {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-6px); border-color: #f85149; background-color: rgba(248, 81, 73, 0.35); }
+      75% { transform: translateX(6px); }
+    }
+    .key-err { animation: keycapShakeRed 0.26s ease-in-out; }
+    @keyframes slideInRight {
+      from { transform: translateX(24px); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    .notif-enter { animation: slideInRight 0.24s ease-out; }
+    @keyframes floatUp {
+      0% { opacity: 1; transform: translate(-50%, 0); }
+      100% { opacity: 0; transform: translate(-50%, -28px); }
+    }
+    .float-toast { animation: floatUp 0.9s ease-out forwards; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0d1117; }
+    ::-webkit-scrollbar-thumb { background: #30363d; border-radius: 9999px; }
+  </style>
+</head>
+<body class="font-sans antialiased flex flex-col min-h-screen select-none">
+
+  <!-- 昏睡視覺模糊濾鏡 -->
+  <div id="drowsy-overlay" class="hidden fixed inset-0 z-30 pointer-events-none transition-all duration-700"
+    style="background: radial-gradient(circle, rgba(0,0,0,0.05) 35%, rgba(0,0,0,0.78) 100%); backdrop-filter: blur(2.5px);"></div>
+
+  <!-- 頂部 HUD -->
+  <header class="sticky top-0 z-40 w-full bg-[#161b22]/95 backdrop-blur-md border-b border-ide-border px-3 sm:px-5 py-2.5">
+    <div class="max-w-[1520px] mx-auto flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-[#ff5f56]"></span>
+            <span class="w-2.5 h-2.5 rounded-full bg-[#ffbd2e]"></span>
+            <span class="w-2.5 h-2.5 rounded-full bg-[#27c93f]"></span>
+          </div>
+          <h1 class="text-sm sm:text-base font-black text-white tracking-tight truncate">
+            軟體工程師的日常：多工生存模擬器
+          </h1>
+          <span class="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-400/40">v4.0</span>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#0d1117] border border-ide-border">
+            <span id="clock-dot" class="w-2 h-2 rounded-full bg-ide-green animate-pulse"></span>
+            <span id="hud-clock" class="font-mono text-sm sm:text-base font-bold text-white">09:00</span>
+            <span class="hidden sm:inline text-[11px] font-mono text-ide-muted">/ 18:00</span>
+          </div>
+          <button id="btn-mute" class="px-2.5 py-1.5 rounded-lg bg-[#0d1117] hover:bg-gray-800 border border-ide-border text-xs font-semibold text-white cursor-pointer">
+            🔊 音效開
+          </button>
+        </div>
+      </div>
+
+      <!-- 狀態條 -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="bg-[#0d1117] border border-ide-border rounded-lg px-2.5 py-1.5">
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="font-semibold text-rose-300">🧠 理智 (SAN)</span>
+            <span id="hud-san-val" class="font-mono font-bold text-white">100</span>
+          </div>
+          <div class="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+            <div id="hud-san-bar" class="h-full bg-gradient-to-r from-rose-600 to-pink-400 rounded-full transition-all duration-200" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div class="bg-[#0d1117] border border-ide-border rounded-lg px-2.5 py-1.5">
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="font-semibold text-amber-300">☕ 電力 / 咖啡因</span>
+            <span id="hud-pwr-val" class="font-mono font-bold text-white">100</span>
+          </div>
+          <div class="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+            <div id="hud-pwr-bar" class="h-full bg-gradient-to-r from-amber-500 to-yellow-300 rounded-full transition-all duration-200" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div class="bg-[#0d1117] border border-ide-border rounded-lg px-2.5 py-1.5">
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="font-semibold text-emerald-300">📈 專案進度 (KPI)</span>
+            <span id="hud-kpi-val" class="font-mono font-bold text-white">0%</span>
+          </div>
+          <div class="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+            <div id="hud-kpi-bar" class="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full transition-all duration-200" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="bg-[#0d1117] border border-ide-border rounded-lg px-2.5 py-1.5">
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="font-semibold text-orange-300">👀 主管關注度</span>
+            <span id="watchdog-val" class="font-mono font-bold text-white">0%</span>
+          </div>
+          <div class="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+            <div id="watchdog-bar" class="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 rounded-full transition-all duration-100" style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div id="roast-toast-container" class="fixed top-28 right-4 z-50 flex flex-col gap-2 w-[300px] max-w-[90vw] pointer-events-none"></div>
+  <div id="floating-layer" class="fixed inset-x-0 top-24 pointer-events-none z-50 flex justify-center"></div>
+
+  <!-- 主畫面：三欄並行多工（IDE + AI/突發 + 通訊軟體並行摸魚視窗） -->
+  <main class="flex-1 w-full max-w-[1520px] mx-auto px-3 sm:px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+
+    <!-- 左欄 (6 cols)：IDE 編輯器 + 嚴格鍵盤 QTE + Log -->
+    <section class="lg:col-span-6 flex flex-col gap-3 min-w-0">
+      <div class="rounded-2xl bg-ide-panel border border-ide-border shadow-2xl overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-[#11161d] border-b border-ide-border px-3 py-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-ide-bg border border-ide-border text-xs font-mono font-bold text-blue-300">
+              <span class="text-[10px] font-black text-blue-400">TS</span>
+              <span id="task-filename">aiCopilotHook.ts</span>
+            </span>
+            <span id="task-name-badge" class="text-[11px] text-ide-muted truncate hidden sm:inline">任務 #1：AI 審核模組</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span id="lunch-badge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-amber-900/40 text-amber-300 border border-amber-500/30">🍱 未訂餐</span>
+            <span id="combo-badge" class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-blue-900/40 text-blue-300 border border-blue-500/30">連擊: 0</span>
+          </div>
+        </div>
+
+        <div id="code-viewport" class="bg-[#0d1117] p-3.5 font-mono text-xs sm:text-[13px] leading-relaxed h-[230px] overflow-y-auto">
+          <div id="code-lines" class="space-y-0.5"></div>
+          <div class="flex items-center gap-2 text-ide-muted mt-1.5">
+            <span id="cursor-lineno" class="w-6 text-right opacity-40 select-none shrink-0">1</span>
+            <span class="inline-block w-2 h-4 bg-ide-accent cursor-blink"></span>
+            <span class="text-[11px] text-blue-300 font-bold">依序按下右側指定鍵帽 →</span>
+          </div>
+        </div>
+
+        <div class="bg-[#11161d] border-t border-ide-border px-4 py-2 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="font-semibold text-white truncate">目前 Build 進度 <span class="text-ide-muted font-normal hidden sm:inline">(連按正確鍵可壓低主管關注度！)</span></span>
+            <span id="task-pct-label" class="font-mono font-bold text-ide-accent shrink-0">0%</span>
+          </div>
+          <div class="w-full h-2.5 bg-gray-800 rounded-full overflow-hidden">
+            <div id="task-progress-bar" class="h-full bg-gradient-to-r from-blue-500 via-indigo-400 to-cyan-400 rounded-full transition-all duration-150" style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 嚴格真實鍵盤目標鍵帽區（支援單鍵與連續指令串） -->
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+        <div id="qte-box"
+          class="sm:col-span-8 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-950/80 via-indigo-950/80 to-blue-950/80 border-2 border-ide-accent shadow-[0_0_16px_rgba(88,166,255,0.28)] flex flex-col items-center justify-center gap-1.5 cursor-not-allowed">
+          <div class="flex items-center justify-center gap-2 flex-wrap">
+            <span id="qte-mode-label" class="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-500/25 text-blue-200 border border-blue-400/40">單鍵</span>
+            <div id="qte-keys" class="flex items-center gap-1.5"></div>
+          </div>
+          <span class="text-[10px] font-mono text-ide-muted">必須用實體鍵盤輸入（禁用滑鼠點擊與空白鍵）</span>
+        </div>
+
+        <button id="btn-build" disabled
+          class="sm:col-span-4 py-3.5 px-4 rounded-xl font-black text-sm sm:text-base border transition flex items-center justify-center gap-1.5 bg-gray-800/70 text-gray-500 border-gray-700 cursor-not-allowed">
+          🚀 送出 Build
+        </button>
+      </div>
+
+      <!-- Terminal Log -->
+      <div class="rounded-2xl bg-[#0d1117] border border-ide-border overflow-hidden shadow-lg">
+        <div class="flex items-center justify-between px-3.5 py-2 bg-[#161b22] border-b border-ide-border">
+          <span class="font-mono text-[11px] font-bold text-ide-muted tracking-wider">&gt;_ TERMINAL LOG</span>
+          <span class="inline-flex items-center gap-1.5 text-[10px] font-mono text-ide-green">
+            <span class="w-1.5 h-1.5 rounded-full bg-ide-green animate-pulse"></span> live
+          </span>
+        </div>
+        <div id="log-list" class="p-3 font-mono text-[11px] sm:text-xs h-[120px] overflow-y-auto space-y-1.5 leading-snug">
+          <div class="text-ide-muted"><span class="text-ide-green">[09:00]</span> 等待打卡上班...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 中欄 (3 cols)：AI Copilot Review + 突發事件 -->
+    <section class="lg:col-span-3 flex flex-col gap-3 min-w-0">
+      <div id="ai-panel" class="rounded-2xl bg-ide-panel border border-ide-border shadow-xl overflow-hidden">
+        <div class="flex items-center justify-between px-3.5 py-2 bg-[#1b1f29] border-b border-ide-border">
+          <h2 class="text-xs font-black text-white">🤖 AI Copilot 審核</h2>
+          <span id="ai-status-badge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-800 text-ide-muted border border-gray-700">待命中</span>
+        </div>
+        <div id="ai-body" class="p-3 text-xs space-y-2">
+          <p class="text-ide-muted leading-relaxed">每 12–16 秒送出建議程式碼，小心幻覺！</p>
+          <div class="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+            <div id="ai-cooldown-bar" class="h-full bg-purple-500 rounded-full transition-all duration-200" style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rounded-2xl bg-ide-panel border border-ide-border shadow-xl overflow-hidden flex flex-col min-h-[260px]">
+        <div class="flex items-center justify-between px-3.5 py-2 bg-[#1b1f29] border-b border-ide-border">
+          <h2 class="text-xs font-black text-white">🔔 突發事件通知</h2>
+          <span id="notif-count-badge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-ide-bg text-ide-muted border border-ide-border">0 則</span>
+        </div>
+        <div id="notif-stack" class="p-3 space-y-2.5 flex-1 overflow-y-auto max-h-[360px]">
+          <div id="notif-empty" class="py-10 text-center text-xs text-ide-muted space-y-1">
+            <p class="text-xl">😌</p>
+            <p>風平浪靜（第 4 秒準時開炸）</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右欄 (3 cols)：並行通訊軟體（可一邊打 Code 一邊偷摸魚！） -->
+    <aside class="lg:col-span-3 flex flex-col gap-3 min-w-0">
+      <div class="rounded-2xl bg-ide-panel border border-ide-border shadow-xl overflow-hidden flex flex-col h-[505px]">
+        <div class="px-3 py-2 bg-[#11161d] border-b border-ide-border flex items-center justify-between gap-2">
+          <span class="text-xs font-black text-white">💬 並行通訊視窗</span>
+          <button id="btn-boss-key"
+            class="px-2 py-1 rounded bg-rose-600/25 hover:bg-rose-600/45 border border-rose-400/50 text-[10px] font-black text-rose-200 cursor-pointer">
+            ESC 隱藏
+          </button>
+        </div>
+
+        <div id="chat-body-wrap" class="flex-1 flex flex-col overflow-hidden">
+          <div class="grid grid-cols-2 border-b border-ide-border bg-[#11161d] text-[11px] font-bold">
+            <button id="tab-work" class="py-2 border-b-2 border-blue-400 text-blue-300 bg-blue-950/20 cursor-pointer">
+              🏢 工作群組 <span id="tab-work-dot" class="hidden ml-1 inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            </button>
+            <button id="tab-friend" class="py-2 border-b-2 border-transparent text-ide-muted hover:text-white cursor-pointer">
+              🤫 朋友摸魚 <span id="tab-friend-dot" class="hidden ml-1 inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            </button>
+          </div>
+          <div class="px-3 py-1.5 bg-[#0d1117] border-b border-ide-border text-[10px] text-ide-muted">
+            可邊打 Code 邊偷回！按 <span class="text-rose-300 font-mono">ESC</span> 可瞬間收起躲避主管。
+          </div>
+          <div id="chat-list" class="flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+        </div>
+
+        <div id="chat-hidden-cover" class="hidden flex-1 flex flex-col items-center justify-center p-4 text-center space-y-3 bg-[#0d1117]">
+          <div class="text-3xl">🛡️</div>
+          <p class="text-xs font-bold text-emerald-300">已切換為假裝認真模式</p>
+          <p class="text-[11px] text-ide-muted">主管關注度持續下降中...</p>
+          <button id="btn-chat-reopen" class="px-4 py-1.5 rounded-lg bg-indigo-600/40 hover:bg-indigo-600/60 border border-indigo-400/50 text-xs font-bold text-white cursor-pointer">
+            重新開啟通訊軟體
+          </button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 午休時間 (12:00 - 13:00) 結算 Modal -->
+  <div id="modal-lunch" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#161b22] border-2 border-amber-400 shadow-2xl p-6 text-center space-y-4">
+      <div class="text-4xl" id="lunch-emoji">🍱</div>
+      <h2 class="text-xl font-black text-white">午休時間 (12:00 - 13:00)</h2>
+      <p id="lunch-summary" class="text-xs sm:text-sm text-ide-text leading-relaxed"></p>
+      <div id="lunch-effect" class="text-xs font-mono bg-[#0d1117] border border-ide-border rounded-xl p-3 text-amber-200"></div>
+      <button id="btn-lunch-resume"
+        class="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-black text-sm cursor-pointer">
+        13:00 繼續上工！
+      </button>
+    </div>
+  </div>
+
+  <!-- 下午昏睡警示 & 醒腦任務 / 腦筋急轉彎 Modal -->
+  <div id="modal-drowsy" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#161b22] border-2 border-purple-400 shadow-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-black text-purple-200">😴 昏睡警示！快要睡著了！</span>
+        <span id="drowsy-timer" class="font-mono text-sm font-black text-rose-300">12s</span>
+      </div>
+      <p id="drowsy-prompt" class="text-xs sm:text-sm font-bold text-white leading-relaxed bg-[#0d1117] border border-ide-border rounded-xl p-3.5"></p>
+      <div id="drowsy-actions" class="grid grid-cols-1 gap-2"></div>
+      <p class="text-[10px] text-amber-300/90">⚠️ 醒腦時小心主管關注度同步上升！</p>
+    </div>
+  </div>
+
+  <!-- 緊急 Debug 數學 / 邏輯題 Modal -->
+  <div id="modal-debug" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-[#161b22] border-2 border-ide-red shadow-2xl overflow-hidden">
+      <div class="bg-rose-950/90 border-b border-rose-500/50 px-5 py-3 flex items-center justify-between">
+        <div>
+          <h3 id="debug-title" class="text-sm sm:text-base font-black text-white">BUILD FAILED — 緊急修 Bug</h3>
+          <p id="debug-subtitle" class="text-[11px] text-rose-200">答對日常邏輯／數學題即可立即修復系統！</p>
+        </div>
+        <div id="debug-timer" class="px-3 py-1 rounded-lg bg-black/40 border border-rose-400/50 font-mono text-lg font-black text-rose-300">15s</div>
+      </div>
+      <div class="p-5 space-y-4">
+        <p id="debug-question" class="text-sm sm:text-base font-bold text-white leading-relaxed bg-[#0d1117] border border-ide-border rounded-xl p-4"></p>
+        <div id="debug-options" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 摸魚被抓彈窗 -->
+  <div id="modal-caught" class="hidden fixed inset-0 z-[60] bg-rose-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#161b22] border-2 border-ide-red p-6 text-center space-y-4">
+      <div class="text-4xl">💀</div>
+      <h3 class="text-lg font-black text-rose-300">主管站在你背後！</h3>
+      <p class="text-sm text-white font-semibold">『欸，螢幕上那是什麼？需求弄好了嗎？』</p>
+      <p class="text-xs font-mono text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg py-2">SAN -15 ｜ KPI -8%</p>
+      <button id="btn-caught-ok" class="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-sm cursor-pointer">
+        對不起我馬上改 Code！
+      </button>
+    </div>
+  </div>
+
+  <!-- 開場畫面 -->
+  <div id="modal-start" class="fixed inset-0 z-50 bg-[#0b0f14]/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-3xl bg-ide-panel border border-ide-border shadow-2xl p-6 sm:p-8 space-y-5 text-center">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/15 border border-purple-400/40 text-purple-300 font-mono text-xs font-bold">
+        💻 TECH SURVIVAL SIMULATOR v4.0
+      </div>
+      <h1 class="text-2xl sm:text-4xl font-black text-white tracking-tight">
+        軟體工程師的日常<br />
+        <span class="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-purple-400 to-cyan-300">多工生存模擬器</span>
+      </h1>
+      <p class="text-xs sm:text-sm text-ide-muted max-w-lg mx-auto leading-relaxed">
+        真實鍵盤敲單鍵／連續指令、雙視窗並行摸魚假裝認真、12:00 午休餐點連動下午昏睡與腦筋急轉彎醒腦！
+      </p>
+      <button id="btn-start"
+        class="w-full sm:w-auto px-10 py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-500 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-black text-base sm:text-lg shadow-lg cursor-pointer">
+        🪪 開始上班 (09:00)
+      </button>
+    </div>
+  </div>
+
+  <!-- 結算畫面 -->
+  <div id="modal-end" class="hidden fixed inset-0 z-50 bg-[#0b0f14]/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-xl rounded-3xl bg-ide-panel border border-ide-border shadow-2xl p-6 sm:p-8 space-y-5">
+      <div class="text-center space-y-2">
+        <p id="end-status-tag" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">18:00 打卡下班</p>
+        <h2 class="text-2xl sm:text-3xl font-black text-white">一日出勤診斷書</h2>
+        <div id="end-title" class="inline-block px-4 py-1.5 rounded-xl bg-gradient-to-r from-blue-600/30 to-purple-600/30 border border-blue-400/40 text-lg font-black text-yellow-300"></div>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-center">
+        <div class="bg-[#0d1117] border border-ide-border rounded-xl p-3"><div class="text-[11px] text-ide-muted">存活時間</div><div id="stat-time" class="font-mono text-lg font-black text-white">18:00</div></div>
+        <div class="bg-[#0d1117] border border-ide-border rounded-xl p-3"><div class="text-[11px] text-ide-muted">完成 Build</div><div id="stat-builds" class="font-mono text-lg font-black text-emerald-400">0</div></div>
+        <div class="bg-[#0d1117] border border-ide-border rounded-xl p-3"><div class="text-[11px] text-ide-muted">解 Bug 數</div><div id="stat-bugs" class="font-mono text-lg font-black text-amber-400">0</div></div>
+        <div class="bg-[#0d1117] border border-ide-border rounded-xl p-3"><div class="text-[11px] text-ide-muted">回訊總數</div><div id="stat-replies" class="font-mono text-lg font-black text-blue-400">0</div></div>
+        <div class="bg-[#0d1117] border border-ide-border rounded-xl p-3"><div class="text-[11px] text-ide-muted">偷回朋友</div><div id="stat-slack" class="font-mono text-lg font-black text-purple-400">0</div></div>
+        <div class="bg-[#0d1117] border border-ide-border rounded-xl p-3"><div class="text-[11px] text-ide-muted">被抓包次數</div><div id="stat-caught" class="font-mono text-lg font-black text-rose-400">0</div></div>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2.5">
+        <button id="btn-copy-share" class="flex-1 py-3 px-4 rounded-xl bg-gray-800 hover:bg-gray-700 border border-ide-border text-white font-bold text-sm cursor-pointer">📋 複製戰績文案</button>
+        <button id="btn-restart" class="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-black text-sm cursor-pointer">↻ 再挑戰一天</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const clamp = (v, min = 0, max = 100) => Math.max(min, Math.min(max, v));
+
+    const SFX = {
+      ctx: null, muted: false,
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) this.ctx = new AC();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      },
+      tone(freq, dur = 0.08, type = 'sine', vol = 0.07, slide = null) {
+        if (this.muted) return; this.init(); if (!this.ctx) return;
+        const n = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+        o.type = type; o.frequency.setValueAtTime(freq, n);
+        if (slide) o.frequency.exponentialRampToValueAtTime(slide, n + dur);
+        g.gain.setValueAtTime(vol, n); g.gain.exponentialRampToValueAtTime(0.0001, n + dur);
+        o.connect(g); g.connect(this.ctx.destination); o.start(n); o.stop(n + dur);
+      },
+      click() { const b = 620 + Math.random() * 140; this.tone(b, 0.045, 'triangle', 0.06, b - 200); },
+      err() { this.tone(170, 0.14, 'sawtooth', 0.07, 95); },
+      notif() { this.tone(880, 0.08, 'sine', 0.07); setTimeout(() => this.tone(1174, 0.11, 'sine', 0.07), 85); },
+      ok() { this.tone(523, 0.08, 'triangle', 0.08); setTimeout(() => this.tone(784, 0.14, 'triangle', 0.08), 85); },
+      alarm() { this.tone(240, 0.18, 'sawtooth', 0.09, 130); setTimeout(() => this.tone(200, 0.2, 'sawtooth', 0.09, 100), 190); },
+    };
+
+    const TASKS = [
+      { file: 'aiCopilotHook.ts', name: 'AI 審核模組' },
+      { file: 'paymentRetry.ts', name: '金流重試機制' },
+      { file: 'authGuard.ts', name: 'JWT 權限守衛' },
+      { file: 'cacheLayer.ts', name: 'Redis 快取優化' },
+    ];
+    const CODE_SNIPPETS = [
+      `<span class="text-purple-400">const</span> <span class="text-blue-300">san</span> = Math.<span class="text-yellow-300">max</span>(<span class="text-cyan-300">0</span>, san - meetings * <span class="text-cyan-300">12</span>);`,
+      `<span class="text-purple-400">if</span> (isFriday &amp;&amp; hour &gt;= <span class="text-cyan-300">17</span>) <span class="text-purple-400">throw new</span> <span class="text-yellow-300">Error</span>(<span class="text-amber-300">'禁止上線'</span>);`,
+      `<span class="text-purple-400">try</span> { <span class="text-yellow-300">shipFeature</span>(); } <span class="text-purple-400">catch</span> (e) { <span class="text-yellow-300">blameCache</span>(e); }`,
+      `<span class="text-purple-400">const</span> <span class="text-blue-300">res</span> = <span class="text-purple-400">await</span> <span class="text-yellow-300">withTimeout</span>(fetchOrders, <span class="text-cyan-300">3000</span>);`,
+    ];
+    const SEQUENCES = ['GIT', 'NPM', 'FIX', 'API', 'DEV', 'BUG', 'RUN', 'PRJ'];
+    const ROAST_MSGS = [
+      '前輩：@你 剛剛那行 syntax error 是用腳打的嗎？',
+      '同事：欸你怎麼把 Staging 弄掛了...',
+      '主管：這段 Code 怎麼滿螢幕紅線？',
+      'QA：剛點一下又噴 500 了，你有測過嗎？',
+    ];
+    const AI_REVIEWS = [
+      { title: '資料庫查詢優化', code: `SELECT * FROM users WHERE name = '${'${req.name}'}'`, opts: [
+        { label: '採納', ok: false, msg: '中了 SQL Injection！', debug: true },
+        { label: '修改（改參數化查詢）', ok: true, msg: '防堵漏洞！Build +15%' },
+        { label: '拒絕', ok: false, msg: '沒修好，進度停滯。', san: -5 },
+      ]},
+      { title: '幻覺套件引用', code: `import { fixAllBugs } from 'magic-auto-fix-pro';`, opts: [
+        { label: '採納', ok: false, msg: '假套件直接炸裂！', debug: true },
+        { label: '拒絕', ok: true, msg: '識破 AI 幻覺！KPI +5%' },
+      ]},
+    ];
+    const NOTIF_EVENTS = [
+      { app: 'LINE · 午餐群', sender: '同事 小美', avatar: '🍱', text: '中午要訂「炸雞排大便當」嗎？吃超飽那家！', choices: [
+        { label: '跟便當！(+高飽足)', meal: 'bento', san: 6, log: '已登記炸雞排便當（下午小心飯氣攻心！）' },
+        { label: '不用了謝謝', log: '跳過午餐便當。' },
+      ]},
+      { app: 'LINE · 飲料群', sender: '同事 阿豪', avatar: '🧋', text: '手搖飲開團！大杯珍珠奶茶／美式咖啡要跟嗎？', choices: [
+        { label: '跟一杯！(+電力)', meal: 'drink', pwr: 28, san: 5, log: '已登記手搖飲！電力 +28%' },
+        { label: '先 Pass', log: '跳過手搖飲。' },
+      ]},
+      { app: 'Slack · #緊急', sender: '老闆 Ken', avatar: '👨‍💼', text: '這個按鈕可以「順便」加一個 AI 功能嗎？', choices: [
+        { label: '好的馬上評估', san: -7, kpi: 5, log: '接下突發 AI 需求，KPI +5%' },
+        { label: '排下個 Sprint', san: 2, kpi: 2, log: '成功太極擋刀！' },
+      ]},
+      { app: 'Slack · 八卦', sender: '同事 小強', avatar: '👀', text: '隔壁 PM 剛剛把正式環境當測試清掉了...', choices: [
+        { label: '火速吃瓜 (+SAN)', san: 10, log: '吃瓜超療癒！SAN +10' },
+        { label: '專心寫 Code', kpi: 4, log: '忍痛不吃瓜，KPI +4%' },
+      ]},
+    ];
+    const DEBUG_QUESTIONS = [
+      { q: '【團購分帳】4 人合訂手搖飲原價 280 元，滿 250 折 40 元，每人付多少？', opts: ['55 元', '60 元', '65 元', '70 元'], ans: 1 },
+      { q: '【數列規律】2, 6, 12, 20, 30, ( ? )', opts: ['36', '40', '42', '48'], ans: 2 },
+      { q: '【會議時間】14:35 開始，超時 40 分鐘，幾點結束？', opts: ['15:05', '15:10', '15:15', '15:25'], ans: 2 },
+      { q: '【效能計算】API 回應 400ms，加快 25% 後變多少？', opts: ['250ms', '300ms', '320ms', '350ms'], ans: 1 },
+    ];
+    const DROWSY_TASKS = [
+      { type: 'action', prompt: '眼皮好重...快執行一個趣味醒腦指令！', btns: [
+        { label: '📺 偷開 YouTube 看廢片 3 秒', san: 8, watchdog: 18, log: '偷看廢片瞬間清醒！' },
+        { label: '🛒 逛網拍把鍵盤加購物車', san: 6, watchdog: 15, log: '逛完購物網站精神來了！' },
+      ]},
+      { type: 'riddle', prompt: '【腦筋急轉彎】什麼「門」永遠關不上？', opts: ['鐵門', '球門', '旋轉門'], ans: 1 },
+      { type: 'riddle', prompt: '【腦筋急轉彎】超人為什麼總是把內褲穿在外面？', opts: ['比較涼', '因為他不穿長褲', '潮流'], ans: 1 },
+    ];
+    const CHAT_POOL_WORK = [
+      { sender: 'PM Mia', text: '剛剛規格我又微調兩行，有空幫看喔！', reply: '收到，排進待辦', kpi: 4, san: -2 },
+      { sender: '主管 Ken', text: '進度表記得下班前更新。', reply: '沒問題馬上填！', kpi: 5, san: -1 },
+    ];
+    const CHAT_POOL_FRIEND = [
+      { sender: '大學死黨', text: '下班要不要去吃拉麵？', reply: '衝啊！18:00 見', san: 14 },
+      { sender: '閨蜜', text: '快看我剛傳的貓咪迷因 😂', reply: '哈哈救命超療癒', san: 15 },
+    ];
+
+    let state = {}, clockTimer = null, tickTimer = null, notifTimer = null;
+
+    function resetState() {
+      state = {
+        running: false, paused: false, gameMins: 9 * 60,
+        san: 100, pwr: 100, kpi: 0,
+        taskIdx: 0, taskProgress: 0, lineNo: 1,
+        seq: ['K'], seqIdx: 0, isMulti: false, combo: 0,
+        builds: 0, bugsFixed: 0, replies: 0, slackReplies: 0, caughtCount: 0,
+        orderedBento: false, orderedDrink: false, lunchDone: false, fullness: 0, drowsyActive: false, drowsyTimer: 12, nextDrowsySec: 18,
+        aiCooldown: 10, aiActive: null, activeNotifs: [],
+        debugActive: false, debugTimeLeft: 15,
+        chatVisible: true, chatTab: 'work', watchdog: 0, workMsgs: [], friendMsgs: [], nextChatSec: 8,
+      };
+    }
+
+    function fmtClock() {
+      return `${String(Math.floor(state.gameMins / 60)).padStart(2, '0')}:${String(state.gameMins % 60).padStart(2, '0')}`;
+    }
+    function addLog(msg, cls = 'text-ide-text') {
+      const el = document.createElement('div');
+      el.className = cls;
+      el.innerHTML = `<span class="text-ide-muted">[${fmtClock()}]</span> ${msg}`;
+      const list = $('log-list'); list.appendChild(el);
+      while (list.children.length > 40) list.firstElementChild.remove();
+      list.scrollTop = list.scrollHeight;
+    }
+    function floatMsg(text, cls = 'text-emerald-300') {
+      const el = document.createElement('div');
+      el.className = `float-toast fixed left-1/2 top-24 z-50 px-3 py-1 rounded-full bg-[#161b22]/95 border border-ide-border font-bold text-xs shadow-lg ${cls}`;
+      el.textContent = text; $('floating-layer').appendChild(el);
+      setTimeout(() => el.remove(), 900);
+    }
+    function showRoastToast(text, cls = 'border-rose-500 bg-rose-950/95 text-rose-100') {
+      const el = document.createElement('div');
+      el.className = `notif-enter pointer-events-auto rounded-xl border px-3.5 py-2.5 text-xs font-bold shadow-2xl ${cls}`;
+      el.textContent = text; $('roast-toast-container').appendChild(el);
+      setTimeout(() => el.remove(), 5000);
+    }
+    function modSan(d) {
+      state.san = clamp(state.san + d);
+      if (state.san <= 0 && state.running) endGame('san_zero');
+    }
+
+    function pickNextQTE() {
+      if (Math.random() < 0.35) {
+        const w = SEQUENCES[Math.floor(Math.random() * SEQUENCES.length)];
+        state.seq = w.split(''); state.isMulti = true;
+      } else {
+        const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        state.seq = [abc[Math.floor(Math.random() * abc.length)]]; state.isMulti = false;
+      }
+      state.seqIdx = 0;
+      renderQTE();
+    }
+    function renderQTE() {
+      $('qte-mode-label').textContent = state.isMulti ? `連續指令 (${state.seq.length} 碼)` : '單鍵';
+      const wrap = $('qte-keys'); wrap.innerHTML = '';
+      state.seq.forEach((ch, idx) => {
+        const span = document.createElement('span');
+        const done = idx < state.seqIdx, cur = idx === state.seqIdx;
+        span.className = done
+          ? 'inline-flex items-center justify-center min-w-[40px] h-10 px-2 rounded-lg bg-emerald-600/30 border-2 border-emerald-400 text-lg font-mono font-black text-emerald-200'
+          : cur
+            ? 'inline-flex items-center justify-center min-w-[44px] h-11 px-2.5 rounded-lg bg-[#0d1117] border-2 border-ide-accent text-xl font-mono font-black text-white shadow-[0_3px_0_#1e3a8a]'
+            : 'inline-flex items-center justify-center min-w-[40px] h-10 px-2 rounded-lg bg-[#0d1117] border border-ide-border text-lg font-mono font-bold text-ide-muted';
+        span.textContent = done ? '✓' : ch;
+        wrap.appendChild(span);
+      });
+    }
+
+    function loadTask() {
+      const t = TASKS[state.taskIdx % TASKS.length];
+      $('task-filename').textContent = t.file;
+      $('task-name-badge').textContent = `任務 #${state.taskIdx + 1}：${t.name}`;
+      state.taskProgress = 0;
+      pickNextQTE();
+      updateUI();
+    }
+
+    function updateUI() {
+      $('hud-clock').textContent = fmtClock();
+      $('hud-san-val').textContent = Math.round(state.san); $('hud-san-bar').style.width = `${state.san}%`;
+      $('hud-pwr-val').textContent = Math.round(state.pwr); $('hud-pwr-bar').style.width = `${state.pwr}%`;
+      $('hud-kpi-val').textContent = `${Math.round(state.kpi)}%`; $('hud-kpi-bar').style.width = `${state.kpi}%`;
+      $('watchdog-val').textContent = `${Math.round(state.watchdog)}%`; $('watchdog-bar').style.width = `${state.watchdog}%`;
+
+      const bp = Math.round(state.taskProgress);
+      $('task-pct-label').textContent = `${bp}%`; $('task-progress-bar').style.width = `${bp}%`;
+      const bb = $('btn-build');
+      if (state.taskProgress >= 100) {
+        bb.disabled = false;
+        bb.className = 'sm:col-span-4 py-3.5 px-4 rounded-xl font-black text-sm sm:text-base border transition flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-500 text-white border-emerald-300 cursor-pointer animate-pulse';
+      } else {
+        bb.disabled = true;
+        bb.className = 'sm:col-span-4 py-3.5 px-4 rounded-xl font-black text-sm sm:text-base border transition flex items-center justify-center gap-1.5 bg-gray-800/70 text-gray-500 border-gray-700 cursor-not-allowed';
+      }
+
+      $('combo-badge').textContent = `連擊: ${state.combo}`;
+      const mealTxt = state.orderedBento ? (state.orderedDrink ? '🍱+🧋 已訂餐+飲料' : '🍱 已訂便當') : (state.orderedDrink ? '🧋 僅訂飲料' : '🍱 未訂餐');
+      $('lunch-badge').textContent = mealTxt;
+      $('notif-count-badge').textContent = `${state.activeNotifs.length} 則`;
+      $('notif-empty').style.display = state.activeNotifs.length ? 'none' : 'block';
+      $('tab-work-dot').classList.toggle('hidden', !state.workMsgs.some((m) => !m.replied));
+      $('tab-friend-dot').classList.toggle('hidden', !state.friendMsgs.some((m) => !m.replied));
+    }
+
+    function handleTypeKey(k) {
+      if (!state.running || state.paused || state.debugActive || state.drowsyActive) return;
+      if (state.taskProgress >= 100) return floatMsg('快按「送出 Build」！', 'text-emerald-300');
+      const box = $('qte-box'), expected = state.seq[state.seqIdx];
+      if (k.toUpperCase() !== expected) {
+        SFX.err(); box.classList.remove('key-ok', 'key-err'); void box.offsetWidth; box.classList.add('key-err');
+        state.combo = 0; state.taskProgress = Math.max(0, state.taskProgress - 5); modSan(-4);
+        showRoastToast(ROAST_MSGS[Math.floor(Math.random() * ROAST_MSGS.length)]);
+        addLog(`❌ 按錯鍵！應按 [${expected}]（SAN -4 / 進度 -5%）`, 'text-rose-400');
+        updateUI(); return;
+      }
+      SFX.click(); box.classList.remove('key-ok', 'key-err'); void box.offsetWidth; box.classList.add('key-ok');
+      state.combo++; state.seqIdx++; state.pwr = clamp(state.pwr - 0.4);
+      // 假裝認真：按對鍵可大幅壓低主管關注度
+      state.watchdog = Math.max(0, state.watchdog - 6);
+
+      if (state.seqIdx >= state.seq.length) {
+        const gain = state.isMulti ? 14 : 4.5;
+        state.taskProgress = Math.min(100, state.taskProgress + gain);
+        const line = document.createElement('div'); line.className = 'flex items-start gap-2';
+        line.innerHTML = `<span class="w-6 text-right text-ide-muted/50 select-none shrink-0">${state.lineNo++}</span><span>${CODE_SNIPPETS[Math.floor(Math.random() * CODE_SNIPPETS.length)]}</span>`;
+        $('code-lines').appendChild(line); $('cursor-lineno').textContent = state.lineNo;
+        while ($('code-lines').children.length > 35) $('code-lines').firstElementChild.remove();
+        $('code-viewport').scrollTop = $('code-viewport').scrollHeight;
+        pickNextQTE();
+      } else { renderQTE(); }
+      updateUI();
+    }
+
+    function triggerBuild() {
+      if (!state.running || state.taskProgress < 100 || state.debugActive) return;
+      if (Math.random() < 0.5) {
+        SFX.alarm(); document.body.classList.remove('shake-screen'); void document.body.offsetWidth; document.body.classList.add('shake-screen');
+        openDebug('BUILD FAILED — 緊急修 Bug', '編譯失敗！答對日常邏輯／數學題即可修復。');
+      } else {
+        SFX.ok(); state.builds++; state.kpi = clamp(state.kpi + 10); modSan(4);
+        floatMsg('🎉 BUILD SUCCESS! KPI +10%'); addLog('✅ BUILD SUCCESS! KPI +10%', 'text-emerald-400');
+        state.taskIdx++; loadTask();
+      }
+      updateUI();
+    }
+
+    function openDebug(title, subtitle) {
+      if (state.debugActive) return; state.debugActive = true; state.debugTimeLeft = 15;
+      const q = DEBUG_QUESTIONS[Math.floor(Math.random() * DEBUG_QUESTIONS.length)];
+      $('debug-title').textContent = title; $('debug-subtitle').textContent = subtitle; $('debug-question').textContent = q.q;
+      const w = $('debug-options'); w.innerHTML = '';
+      q.opts.forEach((t, i) => {
+        const b = document.createElement('button');
+        b.className = 'py-3 px-4 rounded-xl bg-[#0d1117] hover:bg-blue-900/40 border border-ide-border hover:border-blue-400 text-left text-xs font-bold text-white cursor-pointer';
+        b.textContent = `${String.fromCharCode(65 + i)}. ${t}`;
+        b.onclick = () => resolveDebug(i === q.ans); w.appendChild(b);
+      });
+      $('modal-debug').classList.remove('hidden');
+    }
+    function resolveDebug(ok) {
+      state.debugActive = false; $('modal-debug').classList.add('hidden');
+      if (ok) { SFX.ok(); state.bugsFixed++; state.builds++; state.kpi = clamp(state.kpi + 10); modSan(5); addLog('🛠️ 邏輯題答對！Bug 修復', 'text-emerald-400'); state.taskIdx++; loadTask(); }
+      else { SFX.alarm(); modSan(-10); state.taskProgress = Math.max(30, state.taskProgress - 20); addLog('💥 修復失敗！SAN -10', 'text-rose-400'); }
+      updateUI();
+    }
+
+    function spawnAI() {
+      const r = AI_REVIEWS[Math.floor(Math.random() * AI_REVIEWS.length)]; state.aiActive = r; SFX.notif();
+      $('ai-status-badge').textContent = '請審核';
+      $('ai-body').innerHTML = `<div class="text-purple-200 font-bold">${r.title}</div><pre class="bg-[#0d1117] border border-ide-border rounded-lg p-2 text-[10px] font-mono text-cyan-200 whitespace-pre-wrap">${r.code}</pre><div id="ai-btns" class="grid gap-1.5"></div>`;
+      const bs = $('ai-body').querySelector('#ai-btns');
+      r.opts.forEach((o) => {
+        const b = document.createElement('button');
+        b.className = 'w-full text-left px-2.5 py-1.5 rounded bg-[#0d1117] hover:bg-purple-900/40 border border-ide-border text-[11px] font-semibold text-white cursor-pointer';
+        b.textContent = o.label; b.onclick = () => {
+          state.aiActive = null; state.aiCooldown = 14; $('ai-status-badge').textContent = '待命中';
+          if (o.ok) { SFX.ok(); if (o.msg.includes('Build')) state.taskProgress = Math.min(100, state.taskProgress + 15); else state.kpi = clamp(state.kpi + 5); addLog(`🤖 ${o.msg}`, 'text-purple-300'); }
+          else { SFX.alarm(); modSan(o.san || -8); if (o.debug) openDebug('AI 幻覺炸裂！', o.msg); }
+          $('ai-body').innerHTML = `<p class="text-ide-muted">每 12–16 秒送出建議程式碼！</p><div class="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden"><div id="ai-cooldown-bar" class="h-full bg-purple-500" style="width:0%"></div></div>`;
+          updateUI();
+        }; bs.appendChild(b);
+      });
+    }
+
+    function spawnNotif() {
+      if (!state.running || state.paused || state.activeNotifs.length >= 3) return;
+      const tpl = NOTIF_EVENTS[Math.floor(Math.random() * NOTIF_EVENTS.length)];
+      const id = 'nf-' + Date.now() + Math.floor(Math.random() * 999);
+      state.activeNotifs.push({ id, tpl, left: 12 }); SFX.notif();
+      const card = document.createElement('div'); card.id = id;
+      card.className = 'notif-enter rounded-xl bg-[#0d1117] border border-ide-border p-3 space-y-2';
+      card.innerHTML = `<div class="flex justify-between items-center text-[10px] font-mono text-blue-300"><span>${tpl.avatar} ${tpl.sender}</span><span class="nf-ttl text-amber-300">12s</span></div><p class="text-[11px] text-ide-text">${tpl.text}</p><div class="nf-btns flex flex-wrap gap-1.5"></div>`;
+      const bw = card.querySelector('.nf-btns');
+      tpl.choices.forEach((c) => {
+        const b = document.createElement('button');
+        b.className = 'flex-1 py-1.5 px-2 rounded bg-[#161b22] hover:bg-blue-900/40 border border-ide-border text-[10px] font-bold text-white cursor-pointer';
+        b.textContent = c.label; b.onclick = () => {
+          const i = state.activeNotifs.findIndex((n) => n.id === id);
+          if (i !== -1) state.activeNotifs.splice(i, 1); card.remove(); state.replies++;
+          if (c.meal === 'bento') state.orderedBento = true;
+          if (c.meal === 'drink') state.orderedDrink = true;
+          if (c.san) modSan(c.san); if (c.pwr) state.pwr = clamp(state.pwr + c.pwr); if (c.kpi) state.kpi = clamp(state.kpi + c.kpi);
+          floatMsg(c.log); addLog(`💬 ${c.log}`, 'text-blue-300'); updateUI();
+        }; bw.appendChild(b);
+      });
+      $('notif-stack').prepend(card); updateUI();
+    }
+    function scheduleNextNotif(ms) {
+      clearTimeout(notifTimer);
+      notifTimer = setTimeout(() => { if (!state.running) return; spawnNotif(); scheduleNextNotif(8500 + Math.random() * 2500); }, ms);
+    }
+
+    function openLunchModal() {
+      state.paused = true; state.lunchDone = true;
+      if (state.orderedBento) {
+        state.fullness = 85; modSan(20); state.pwr = clamp(state.pwr + 20);
+        $('lunch-emoji').textContent = '🍱';
+        $('lunch-summary').textContent = state.orderedDrink ? '你享用了炸雞排大便當＋手搖飲，吃飽喝足超滿足！' : '你享用了超豐盛的炸雞排大便當，幸福感爆棚！';
+        $('lunch-effect').textContent = 'SAN +20 ｜ 電力 +20 ｜ ⚠️ 飽足度 85%（下午容易昏睡！）';
+      } else if (state.orderedDrink) {
+        state.fullness = 15; state.pwr = clamp(state.pwr + 35);
+        $('lunch-emoji').textContent = '🧋';
+        $('lunch-summary').textContent = '中午只訂了手搖飲，清爽不愛睏但下午有點空虛！';
+        $('lunch-effect').textContent = '電力 +35 ｜ 不會昏睡，但 SAN 消耗稍快';
+      } else {
+        state.fullness = 0; modSan(-8);
+        $('lunch-emoji').textContent = '🍪';
+        $('lunch-summary').textContent = '早上沒跟到訂餐也沒訂飲料，中午只能啃餅乾配白開水...';
+        $('lunch-effect').textContent = 'SAN -8 ｜ 絕不會睡著，但心情有點哀傷';
+      }
+      $('modal-lunch').classList.remove('hidden'); updateUI();
+    }
+
+    function triggerDrowsy() {
+      if (state.drowsyActive || state.debugActive) return;
+      state.drowsyActive = true; state.drowsyTimer = 12;
+      $('drowsy-overlay').classList.remove('hidden');
+      const task = DROWSY_TASKS[Math.floor(Math.random() * DROWSY_TASKS.length)];
+      $('drowsy-prompt').textContent = task.prompt;
+      const w = $('drowsy-actions'); w.innerHTML = '';
+      if (task.type === 'action') {
+        task.btns.forEach((btn) => {
+          const b = document.createElement('button');
+          b.className = 'w-full py-2.5 px-3 rounded-xl bg-[#0d1117] hover:bg-purple-900/40 border border-purple-400/50 text-xs font-bold text-white cursor-pointer';
+          b.textContent = btn.label; b.onclick = () => {
+            modSan(btn.san); state.watchdog = clamp(state.watchdog + btn.watchdog);
+            addLog(`⚡ ${btn.log}（主管關注度 +${btn.watchdog}%）`, 'text-purple-300');
+            closeDrowsy(true);
+          }; w.appendChild(b);
+        });
+      } else {
+        task.opts.forEach((txt, i) => {
+          const b = document.createElement('button');
+          b.className = 'w-full py-2.5 px-3 rounded-xl bg-[#0d1117] hover:bg-purple-900/40 border border-ide-border text-xs font-bold text-white cursor-pointer';
+          b.textContent = txt; b.onclick = () => closeDrowsy(i === task.ans); w.appendChild(b);
+        });
+      }
+      $('modal-drowsy').classList.remove('hidden');
+    }
+    function closeDrowsy(awake) {
+      state.drowsyActive = false; $('modal-drowsy').classList.add('hidden'); $('drowsy-overlay').classList.add('hidden');
+      if (awake) { SFX.ok(); floatMsg('✨ 瞬間清醒！'); state.nextDrowsySec = 22; }
+      else { SFX.alarm(); modSan(-10); state.kpi = clamp(state.kpi - 5); addLog('💤 睡著被主管叫醒！SAN -10 / KPI -5%', 'text-rose-400'); state.nextDrowsySec = 18; }
+      updateUI();
+    }
+
+    function setChatVisible(vis, isBossKey = false) {
+      if (isBossKey && state.chatVisible && !vis && state.watchdog >= 55) {
+        SFX.ok(); modSan(3); showRoastToast('🛡️ 驚險逃過主管法眼！SAN +3', 'border-emerald-400 bg-emerald-950/95 text-emerald-100');
+        state.watchdog = Math.max(0, state.watchdog - 35);
+      }
+      state.chatVisible = vis;
+      $('chat-body-wrap').classList.toggle('hidden', !vis);
+      $('chat-hidden-cover').classList.toggle('hidden', vis);
+      updateUI();
+    }
+    function spawnChatMsg() {
+      const isF = Math.random() < 0.55, pool = isF ? CHAT_POOL_FRIEND : CHAT_POOL_WORK;
+      const tpl = pool[Math.floor(Math.random() * pool.length)];
+      const m = { ...tpl, replied: false, time: fmtClock() };
+      if (isF) state.friendMsgs.unshift(m); else state.workMsgs.unshift(m);
+      renderChat(); updateUI();
+    }
+    function renderChat() {
+      const isW = state.chatTab === 'work';
+      $('tab-work').className = isW ? 'py-2 border-b-2 border-blue-400 text-blue-300 bg-blue-950/20 cursor-pointer' : 'py-2 border-b-2 border-transparent text-ide-muted hover:text-white cursor-pointer';
+      $('tab-friend').className = !isW ? 'py-2 border-b-2 border-purple-400 text-purple-300 bg-purple-950/20 cursor-pointer' : 'py-2 border-b-2 border-transparent text-ide-muted hover:text-white cursor-pointer';
+      const list = $('chat-list'); list.innerHTML = '';
+      const arr = isW ? state.workMsgs : state.friendMsgs;
+      if (!arr.length) { list.innerHTML = `<div class="py-10 text-center text-xs text-ide-muted">尚無訊息...</div>`; return; }
+      arr.forEach((m) => {
+        const c = document.createElement('div'); c.className = 'rounded-xl bg-[#0d1117] border border-ide-border p-2.5 space-y-1.5';
+        c.innerHTML = `<div class="flex justify-between text-[10px]"><span class="font-bold text-white">${m.sender}</span><span class="font-mono text-ide-muted">${m.time}</span></div><p class="text-[11px] text-ide-text">${m.text}</p>`;
+        if (m.replied) { const d = document.createElement('div'); d.className = 'text-[10px] font-mono text-emerald-400'; d.textContent = `✓ 已回：${m.reply}`; c.appendChild(d); }
+        else {
+          const b = document.createElement('button');
+          b.className = isW ? 'w-full py-1.5 rounded bg-blue-600/30 border border-blue-400/50 text-[10px] font-bold text-blue-100 cursor-pointer' : 'w-full py-1.5 rounded bg-purple-600/30 border border-purple-400/50 text-[10px] font-bold text-purple-100 cursor-pointer';
+          b.textContent = isW ? `回：${m.reply}` : `偷回：${m.reply} (+SAN ${m.san})`;
+          b.onclick = () => {
+            m.replied = true; state.replies++;
+            if (isW) { state.kpi = clamp(state.kpi + (m.kpi || 0)); modSan(m.san || 0); }
+            else { state.slackReplies++; modSan(m.san); state.watchdog = clamp(state.watchdog + 18); floatMsg(`🤫 偷回朋友 SAN +${m.san}`, 'text-purple-300'); }
+            SFX.ok(); renderChat(); updateUI();
+          }; c.appendChild(b);
+        }
+        list.appendChild(c);
+      });
+    }
+
+    function startGame() {
+      SFX.init(); clearInterval(clockTimer); clearInterval(tickTimer); clearTimeout(notifTimer);
+      resetState(); state.running = true;
+      $('code-lines').innerHTML = ''; $('cursor-lineno').textContent = '1';
+      $('notif-stack').querySelectorAll('[id^="nf-"]').forEach((e) => e.remove());
+      $('log-list').innerHTML = `<div class="text-ide-green">[09:00] 打卡成功！請用實體鍵盤輸入指定按鍵。</div>`;
+      $('modal-start').classList.add('hidden'); $('modal-end').classList.add('hidden');
+      $('modal-debug').classList.add('hidden'); $('modal-lunch').classList.add('hidden');
+      $('modal-drowsy').classList.add('hidden'); $('modal-caught').classList.add('hidden');
+      $('drowsy-overlay').classList.add('hidden'); setChatVisible(true);
+      spawnChatMsg(); spawnChatMsg(); loadTask();
+
+      clockTimer = setInterval(() => {
+        if (!state.running || state.paused) return;
+        state.gameMins += 4;
+        if (state.gameMins >= 12 * 60 && !state.lunchDone) { state.gameMins = 12 * 60; openLunchModal(); return; }
+        if (state.gameMins >= 18 * 60) { state.gameMins = 18 * 60; endGame('time_up'); return; }
+        updateUI();
+      }, 1000);
+
+      tickTimer = setInterval(() => {
+        if (!state.running || state.paused) return;
+        const dt = 0.1; state.pwr = clamp(state.pwr - dt * 0.45);
+        if (state.debugActive) { state.debugTimeLeft -= dt; $('debug-timer').textContent = `${Math.max(0, Math.ceil(state.debugTimeLeft))}s`; if (state.debugTimeLeft <= 0) resolveDebug(false); }
+        if (state.drowsyActive) { state.drowsyTimer -= dt; $('drowsy-timer').textContent = `${Math.max(0, Math.ceil(state.drowsyTimer))}s`; if (state.drowsyTimer <= 0) closeDrowsy(false); }
+        else if (state.lunchDone && state.fullness >= 70 && state.gameMins < 16 * 60) { state.nextDrowsySec -= dt; if (state.nextDrowsySec <= 0) triggerDrowsy(); }
+
+        if (!state.aiActive && !state.debugActive && !state.drowsyActive) {
+          state.aiCooldown -= dt; const b = $('ai-cooldown-bar'); if (b) b.style.width = `${clamp(100 - (state.aiCooldown / 14) * 100)}%`;
+          if (state.aiCooldown <= 0) spawnAI();
+        }
+        for (let i = state.activeNotifs.length - 1; i >= 0; i--) {
+          const n = state.activeNotifs[i]; n.left -= dt;
+          const el = $(n.id); if (el) el.querySelector('.nf-ttl').textContent = `${Math.max(0, Math.ceil(n.left))}s`;
+          if (n.left <= 0) { state.activeNotifs.splice(i, 1); if (el) el.remove(); modSan(-6); addLog(`⏰ 未處理「${n.tpl.sender}」SAN -6`, 'text-rose-400'); }
+        }
+        state.nextChatSec -= dt; if (state.nextChatSec <= 0) { spawnChatMsg(); state.nextChatSec = 10 + Math.random() * 5; }
+        if (state.chatVisible) {
+          const rate = state.chatTab === 'friend' ? 11 : 4.5;
+          state.watchdog = clamp(state.watchdog + rate * dt);
+          if (state.watchdog >= 100) {
+            state.watchdog = 0; state.caughtCount++; setChatVisible(false, false);
+            modSan(-15); state.kpi = clamp(state.kpi - 8); SFX.alarm(); $('modal-caught').classList.remove('hidden');
+          }
+        } else { state.watchdog = Math.max(0, state.watchdog - 8 * dt); }
+        updateUI();
+      }, 100);
+      scheduleNextNotif(4000);
+    }
+
+    function endGame(reason) {
+      state.running = false; clearInterval(clockTimer); clearInterval(tickTimer); clearTimeout(notifTimer);
+      $('modal-debug').classList.add('hidden'); $('modal-drowsy').classList.add('hidden'); $('drowsy-overlay').classList.add('hidden');
+      let title = '穩紮穩打的工程師';
+      if (reason === 'san_zero') { title = '理智線斷裂的社畜'; $('end-status-tag').textContent = `💀 ${fmtClock()} 提前登出`; }
+      else if (state.slackReplies >= 3 && state.caughtCount === 0) { title = '薪水小偷天花板'; }
+      else if (state.kpi >= 50 && state.san >= 50) { title = '18:00 準時消失的忍者'; }
+      $('end-title').textContent = title; $('stat-time').textContent = fmtClock();
+      $('stat-builds').textContent = state.builds; $('stat-bugs').textContent = state.bugsFixed;
+      $('stat-replies').textContent = state.replies; $('stat-slack').textContent = state.slackReplies;
+      $('stat-caught').textContent = state.caughtCount; $('modal-end').classList.remove('hidden');
+    }
+
+    $('btn-start').addEventListener('click', startGame);
+    $('btn-restart').addEventListener('click', startGame);
+    $('btn-build').addEventListener('click', triggerBuild);
+    $('btn-lunch-resume').addEventListener('click', () => { state.paused = false; state.gameMins = 13 * 60; $('modal-lunch').classList.add('hidden'); updateUI(); });
+    $('btn-boss-key').addEventListener('click', () => setChatVisible(false, true));
+    $('btn-chat-reopen').addEventListener('click', () => setChatVisible(true, false));
+    $('btn-caught-ok').addEventListener('click', () => $('modal-caught').classList.add('hidden'));
+    $('tab-work').addEventListener('click', () => { state.chatTab = 'work'; renderChat(); });
+    $('tab-friend').addEventListener('click', () => { state.chatTab = 'friend'; renderChat(); });
+    $('btn-mute').addEventListener('click', () => { SFX.muted = !SFX.muted; $('btn-mute').textContent = SFX.muted ? '🔇 靜音中' : '🔊 音效開'; });
+    $('qte-box').addEventListener('click', () => { if (state.running) floatMsg('必須使用實體鍵盤按下指定按鍵！', 'text-amber-300'); });
+    $('btn-copy-share').addEventListener('click', () => {
+      const text = `我在《軟體工程師的日常 v4.0》撐到 ${$('stat-time').textContent}，稱號「${$('end-title').textContent}」！Build ${state.builds} 次、解 Bug ${state.bugsFixed} 個、偷回朋友 ${state.slackReplies} 次、被抓 ${state.caughtCount} 次。`;
+      const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      floatMsg('📋 已複製戰績文案！');
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (!state.running || state.paused) return;
+      if (e.key === 'Escape') { e.preventDefault(); setChatVisible(false, true); return; }
+      if (e.key === ' ') { e.preventDefault(); floatMsg('空白鍵無效！請按指定英文字母', 'text-amber-300'); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+      if (/^[a-zA-Z]$/.test(e.key)) { e.preventDefault(); handleTypeKey(e.key); }
+    });
+  </script>
+</body>
+</html>
